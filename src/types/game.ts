@@ -114,17 +114,28 @@ export interface BattleState {
   shakeTime: number;
 }
 
+export interface EventChoiceResult {
+  credits?: number;
+  shield?: number;
+  cargo?: { goodId: string; quantity: number }[];
+  removeCargo?: boolean;
+  message: string;
+}
+
 export interface EventChoice {
   id: string;
   label: string;
   description: string;
-  result: {
-    credits?: number;
-    shield?: number;
-    cargo?: { goodId: string; quantity: number }[];
-    removeCargo?: boolean;
-    message: string;
-  };
+  nextStage?: string;
+  result?: EventChoiceResult;
+}
+
+export interface EventStage {
+  id: string;
+  title?: string;
+  description: string;
+  icon?: string;
+  choices: EventChoice[];
 }
 
 export interface GameEvent {
@@ -132,7 +143,14 @@ export interface GameEvent {
   title: string;
   description: string;
   icon: string;
-  choices: EventChoice[];
+  choices?: EventChoice[];
+  stages?: EventStage[];
+  initialStageId?: string;
+}
+
+export interface ActiveEventState {
+  event: GameEvent;
+  currentStageId: string | null;
 }
 
 export interface Statistics {
@@ -153,6 +171,6 @@ export interface GameState {
   statistics: Statistics;
   travelState: TravelState | null;
   battleState: BattleState | null;
-  eventState: GameEvent | null;
+  eventState: ActiveEventState | null;
   currentView: 'starmap' | 'trade' | 'upgrade' | 'quests';
 }

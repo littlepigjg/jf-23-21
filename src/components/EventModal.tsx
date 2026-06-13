@@ -4,10 +4,13 @@ import { useGameStore } from '../store/useGameStore';
 export default function EventModal() {
   const eventState = useGameStore((s) => s.eventState);
   const resolveEventChoice = useGameStore((s) => s.resolveEventChoice);
+  const getCurrentEventChoices = useGameStore((s) => s.getCurrentEventChoices);
 
   const [resultMsg, setResultMsg] = useState<string | null>(null);
   const [resultType, setResultType] = useState<'good' | 'bad'>('good');
+  const [stageKey, setStageKey] = useState(0);
 
+  const view = getCurrentEventChoices();
   const visible = eventState !== null || resultMsg !== null;
 
   useEffect(() => {
@@ -19,30 +22,39 @@ export default function EventModal() {
     }
   }, [resultMsg]);
 
+  useEffect(() => {
+    setStageKey((k) => k + 1);
+  }, [eventState?.currentStageId, eventState?.event.id]);
+
   if (!visible) return null;
 
   const handleChoice = (choiceId: string) => {
-    if (!eventState || resultMsg !== null) return;
-    const choice = eventState.choices.find((c) => c.id === choiceId);
+    if (!view) return;
+    const choice = view.choices.find((c: any) => c.id === choiceId);
     if (!choice) return;
 
     const r = choice.result;
     const isGood =
-      (r.credits ?? 0) > 0 ||
-      (r.shield ?? 0) > 0 ||
-      (r.cargo && r.cargo.length > 0) ||
+      (r?.credits ?? 0) > 0 ||
+      (r?.shield ?? 0) > 0 ||
+      (r?.cargo && r.cargo.length > 0) ||
       false;
     const isBad =
-      (r.credits ?? 0) < 0 ||
-      (r.shield ?? 0) < 0 ||
-      r.removeCargo === true ||
+      (r?.credits ?? 0) < 0 ||
+      (r?.shield ?? 0) < 0 ||
+      r?.removeCargo === true ||
       false;
 
     const type: 'good' | 'bad' = isBad ? 'bad' : isGood ? 'good' : 'good';
 
     const message = resolveEventChoice(choiceId);
-    setResultType(type);
-    setResultMsg(message);
+
+    if (message !== null && message !== undefined) {
+      setResultType(type);
+      setResultMsg(message);
+    } else if (choice.nextStage) {
+      setResultMsg(null);
+    }
   };
 
   return (
@@ -52,20 +64,31 @@ export default function EventModal() {
         className="relative z-10 w-full max-w-md mx-4 panel corner-deco scanlines p-6"
         onClick={(e) => e.stopPropagation()}
       >
-        {eventState && resultMsg === null && (
+        {view && resultMsg === null && (
           <>
             <div className="flex flex-col items-center text-center mb-6">
-              <div className="text-6xl mb-4 animate-float">{eventState.icon}</div>
-              <h2 className="font-orbitron text-2xl font-bold text-neon-cyan tracking-wider text-glow-cyan mb-3">
-                {eventState.title}
+              <div
+                key={`icon-${stageKey}`}
+                className="text-6xl mb-4 animate-float"
+              >
+                {view.icon}
+              </div>
+              <h2
+                key={`title-${stageKey}`}
+                className="font-orbitron text-2xl font-bold text-neon-cyan tracking-wider text-glow-cyan mb-3"
+              >
+                {view.title}
               </h2>
-              <p className="text-slate-300 text-sm leading-relaxed">
-                {eventState.description}
+              <p
+                key={`desc-${stageKey}`}
+                className="text-slate-300 text-sm leading-relaxed"
+              >
+                {view.description}
               </p>
             </div>
             <div className="divider-glow mb-5" />
-            <div className="space-y-3">
-              {eventState.choices.map((choice) => (
+            <div key={`choices-${stageKey}`} className="space-y-3">
+              {view.choices.map((choice: any) => (
                 <button
                   key={choice.id}
                   onClick={() => handleChoice(choice.id)}

@@ -1,5 +1,13 @@
 import { create } from 'zustand';
-import type { GameState, CargoItem, QuestState, BattleState, QuestStatus } from '../types/game';
+import type {
+  GameState,
+  CargoItem,
+  QuestState,
+  BattleState,
+  QuestStatus,
+  EventChoiceResult,
+  ActiveEventState,
+} from '../types/game';
 import { PLANETS, getDistance } from '../data/planets';
 import { QUESTS, getQuest } from '../data/quests';
 import {
@@ -45,7 +53,13 @@ export interface GameStore extends GameState {
   completeBattle: (won: boolean) => void;
 
   triggerEvent: () => void;
-  resolveEventChoice: (choiceId: string) => string;
+  resolveEventChoice: (choiceId: string) => string | null;
+  getCurrentEventChoices: () => {
+    title: string;
+    description: string;
+    icon: string;
+    choices: any[];
+  } | null;
 
   completeQuest: (questId: string) => void;
   claimQuest: (questId: string) => boolean;
@@ -436,67 +450,140 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   triggerEvent: () => {
-    set({ eventState: getRandomEvent() });
+    const event = getRandomEvent();
+    const isMultiStage = Array.isArray(event.stages) && event.stages.length > 0;
+    const initialStageId = isMultiStage ? event.initialStageId ?? event.stages![0].id : null;
+
+    const active: ActiveEventState = {
+      event,
+      currentStageId: initialStageId,
+    };
+    set({ eventState: active });
+  },
+
+  getCurrentEventChoices: () => {
+    const state = get();
+    const active = state.eventState;
+    if (!active) return null;
+    const { event, currentStageId } = active;
+
+    const isMultiStage = Array.isArray(event.stages) && event.stages.length > 0;
+    if (isMultiStage) {
+      const stage = event.stages!.find((s) => s.id === currentStageId) ?? event.stages![0];
+      return {
+        title: stage.title ?? event.title,
+        description: stage.description,
+        icon: stage.icon ?? event.icon,
+        choices: stage.choices,
+      };
+    }
+
+    return {
+      title: event.title,
+      description: event.description,
+      icon: event.icon,
+      choices: event.choices ?? [],
+    };
   },
 
   resolveEventChoice: (choiceId) => {
     const state = get();
-    const event = state.eventState;
-    if (!event) return '';
+    const active = state.eventState;
+    if (!active) return null;
 
-    const choice = event.choices.find((c) => c.id === choiceId);
-    if (!choice) return '';
+    const { event, currentStageId } = active;
+    const isMultiStage = Array.isArray(event.stages) && event.stages.length > 0;
 
-    let credits = state.credits + (choice.result.credits ?? 0);
-    let currentShield = state.ship.currentShield + (choice.result.shield ?? 0);
-    let cargo = [...state.cargo];
-    const capacity = state.ship.cargoCapacity;
+    let choices;
+    if (isMultiStage) {
+      const stage = event.stages!.find((s) => s.id === currentStageId) ?? event.stages![0];
+      choices = stage.choices;
+    } else {
+      choices = event.choices ?? [];
+    }
 
-    if (choice.result.cargo) {
-      let used = cargo.reduce((s, c) => s + c.quantity, 0);
-      for (const item of choice.result.cargo) {
-        if (used >= capacity) break;
-        const space = capacity - used;
-        const qty = Math.min(item.quantity, space);
-        if (qty <= 0) continue;
-        const existing = cargo.find((c) => c.goodId === item.goodId);
-        const good = getGood(item.goodId);
-        const cost = good?.basePrice ?? 0;
-        if (existing) {
-          const newQty = existing.quantity + qty;
-          const newAvg = (existing.avgCost * existing.quantity + cost * qty) / newQty;
-          cargo = cargo.map((c) =>
-            c.goodId === item.goodId ? { ...c, quantity: newQty, avgCost: Math.round(newAvg) } : c
-          );
-        } else {
-          cargo.push({ goodId: item.goodId, quantity: qty, avgCost: cost });
+    const choice = choices.find((c) => c.id === choiceId);
+    if (!choice) return null;
+
+    const applyResult = (result: EventChoiceResult) => {
+      let credits = state.credits + (result.credits ?? 0);
+      let currentShield = state.ship.currentShield + (result.shield ?? 0);
+      let cargo = [...state.cargo];
+      const capacity = state.ship.cargoCapacity;
+
+      if (result.cargo) {
+        let used = cargo.reduce((s, c) => s + c.quantity, 0);
+        for (const item of result.cargo) {
+          if (used >= capacity) break;
+          const space = capacity - used;
+          const qty = Math.min(item.quantity, space);
+          if (qty <= 0) continue;
+          const existing = cargo.find((c) => c.goodId === item.goodId);
+          const good = getGood(item.goodId);
+          const cost = good?.basePrice ?? 0;
+          if (existing) {
+            const newQty = existing.quantity + qty;
+            const newAvg =
+              (existing.avgCost * existing.quantity + cost * qty) / newQty;
+            cargo = cargo.map((c) =>
+              c.goodId === item.goodId
+                ? { ...c, quantity: newQty, avgCost: Math.round(newAvg) }
+                : c
+            );
+          } else {
+            cargo.push({ goodId: item.goodId, quantity: qty, avgCost: cost });
+          }
+          used += qty;
         }
-        used += qty;
       }
+
+      if (result.removeCargo && cargo.length > 0) {
+        const idx = Math.floor(Math.random() * cargo.length);
+        const item = cargo[idx];
+        const lost = Math.ceil(item.quantity * 0.4);
+        if (lost >= item.quantity) {
+          cargo = cargo.filter((_, i) => i !== idx);
+        } else {
+          cargo = cargo.map((c, i) =>
+            i === idx ? { ...c, quantity: c.quantity - lost } : c
+          );
+        }
+      }
+
+      credits = Math.max(0, credits);
+      currentShield = Math.max(0, Math.min(state.ship.maxShield, currentShield));
+
+      set({
+        credits,
+        ship: { ...state.ship, currentShield },
+        cargo,
+      });
+    };
+
+    if (choice.nextStage) {
+      if (choice.result) applyResult(choice.result);
+
+      const nextStageExists = event.stages!.some((s) => s.id === choice.nextStage);
+      if (!nextStageExists) {
+        set({ eventState: null });
+        get().saveGame();
+        return choice.result?.message ?? null;
+      }
+
+      set({
+        eventState: {
+          ...active,
+          currentStageId: choice.nextStage,
+        },
+      });
+      return choice.result?.message ?? null;
     }
 
-    if (choice.result.removeCargo && cargo.length > 0) {
-      const idx = Math.floor(Math.random() * cargo.length);
-      const item = cargo[idx];
-      const lost = Math.ceil(item.quantity * 0.4);
-      if (lost >= item.quantity) {
-        cargo = cargo.filter((_, i) => i !== idx);
-      } else {
-        cargo = cargo.map((c, i) => (i === idx ? { ...c, quantity: c.quantity - lost } : c));
-      }
-    }
+    if (choice.result) applyResult(choice.result);
 
-    credits = Math.max(0, credits);
-    currentShield = Math.max(0, Math.min(state.ship.maxShield, currentShield));
-
-    set({
-      credits,
-      ship: { ...state.ship, currentShield },
-      cargo,
-      eventState: null,
-    });
+    set({ eventState: null });
     get().saveGame();
-    return choice.result.message;
+    return choice.result?.message ?? null;
   },
 
   updateQuestProgress: (type, amount = 1, goodId, planetId) => {
